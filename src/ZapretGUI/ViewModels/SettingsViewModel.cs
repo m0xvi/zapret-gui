@@ -521,6 +521,7 @@ namespace ZapretGui.ViewModels
                 _main.StrategiesPage.Refresh();
                 Raise(nameof(EngineInfoText));
                 Raise(nameof(EngineReady));
+                Raise(nameof(YoutubeWsEnabled));
             }
         }
 
@@ -535,7 +536,7 @@ namespace ZapretGui.ViewModels
                 var versionText = string.IsNullOrWhiteSpace(version) ? "версия неизвестна" : "версия " + version;
                 return EngineService.IsEngineReady(Settings.EnginePath)
                     ? $"Движок найден: {versionText}, стратегий: {strategies}"
-                    : "В этой папке нет winws.exe — движок не готов к работе";
+                    : "В этой папке нет winws.exe или winws2.exe — движок не готов к работе";
             }
         }
 
@@ -613,6 +614,45 @@ namespace ZapretGui.ViewModels
         {
             get => Settings.ShowWinwsConsole;
             set { Settings.ShowWinwsConsole = value; OnSettingChanged(); }
+        }
+
+        /// <summary>Управляет встроенным профилем YouTube WS движка zapret2.</summary>
+        public bool YoutubeWsEnabled
+        {
+            get
+            {
+                if (string.IsNullOrWhiteSpace(Settings.EnginePath)) return true;
+                var file = Path.Combine(Settings.EnginePath, "utils", "youtube_ws.enabled");
+                if (!File.Exists(file)) return true; // Flowseal 2.0 default
+                try
+                {
+                    var match = Regex.Match(File.ReadAllText(file), @"(?im)^\s*mode\s*=\s*([a-z0-9-]+)\s*$");
+                    return !match.Success || !match.Groups[1].Value.Equals("disabled", StringComparison.OrdinalIgnoreCase);
+                }
+                catch { return true; }
+            }
+            set
+            {
+                try
+                {
+                    if (string.IsNullOrWhiteSpace(Settings.EnginePath))
+                        throw new InvalidOperationException("Сначала укажите папку движка");
+                    var utils = Path.Combine(Settings.EnginePath, "utils");
+                    Directory.CreateDirectory(utils);
+                    File.WriteAllText(Path.Combine(utils, "youtube_ws.enabled"),
+                        value ? "mode=ws-disorder" + Environment.NewLine : "mode=disabled" + Environment.NewLine,
+                        new UTF8Encoding(false));
+                    Raise(nameof(YoutubeWsEnabled));
+                    _main.Strategies.Refresh();
+                    _main.Home.ReloadFromEngine();
+                    Status = "Настройка YouTube WS сохранена и применяется при следующем запуске обхода";
+                }
+                catch (Exception ex)
+                {
+                    Raise(nameof(YoutubeWsEnabled));
+                    Status = "Не удалось сохранить YouTube WS: " + ex.Message;
+                }
+            }
         }
 
         public bool AutoCheckEngineUpdates
@@ -1278,7 +1318,7 @@ namespace ZapretGui.ViewModels
             if (dialog.ShowDialog() != true) return;
 
             EnginePath = dialog.FolderName;
-            Status = EngineReady ? "Движок найден" : "В выбранной папке нет bin\\winws.exe";
+            Status = EngineReady ? "Движок найден" : "В выбранной папке нет bin\\winws.exe или bin\\winws2.exe";
         }
 
         /// <summary>Ищет уже распакованную сборку zapret рядом с приложением и в стандартных местах.</summary>
@@ -1339,7 +1379,7 @@ namespace ZapretGui.ViewModels
             }
             else
             {
-                Status = "Не найдены bin\\winws.exe или WinDivert64.sys";
+                Status = "Не найдены winws.exe/winws2.exe или WinDivert64.sys";
             }
             Raise(nameof(EngineInfoText));
             Raise(nameof(EngineReady));

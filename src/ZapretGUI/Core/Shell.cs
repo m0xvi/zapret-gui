@@ -244,6 +244,17 @@ namespace ZapretGui.Core
             catch (Exception ex) { AppLog.Warn($"Не удалось завершить {processName}: {ex.Message}"); }
         }
 
+        /// <summary>Проверяет оба поколения движка Flowseal (winws.exe и zapret2 winws2.exe).</summary>
+        public static bool IsZapretProcessRunning()
+            => IsProcessRunning("winws") || IsProcessRunning("winws2");
+
+        /// <summary>Останавливает процессы обоих поколений движка.</summary>
+        public static void KillZapretProcesses()
+        {
+            KillProcess("winws");
+            KillProcess("winws2");
+        }
+
         public static async Task<bool> WaitForAsync(Func<bool> condition, int timeoutMs, int stepMs = 200)
         {
             var sw = Stopwatch.StartNew();

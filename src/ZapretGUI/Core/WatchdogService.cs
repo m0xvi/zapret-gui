@@ -140,7 +140,7 @@ namespace ZapretGui.Core
                         if (dead)
                             await HandleCrashAsync(status.StrategyName, isService: false);
                     }
-                    else if (!Shell.IsProcessRunning("winws"))
+                    else if (!Shell.IsZapretProcessRunning())
                     {
                         await HandleCrashAsync(status.StrategyName, isService: false);
                     }

@@ -47,9 +47,24 @@ namespace ZapretGui.Core
             {
                 new()
                 {
-                    Name = "winws.exe",
-                    IsOk = File.Exists(Path.Combine(bin, "winws.exe")),
-                    Details = File.Exists(Path.Combine(bin, "winws.exe")) ? "Основной файл найден" : "Основной файл отсутствует"
+                    Name = "Ядро zapret",
+                    IsOk = EngineService.HasWinwsExecutable(engineRoot),
+                    Details = EngineService.HasWinwsExecutable(engineRoot)
+                        ? "winws.exe / winws2.exe найден"
+                        : "Не найдено ни winws.exe, ни winws2.exe"
+                },
+                new()
+                {
+                    Name = "Lua-файлы zapret2",
+                    IsOk = !File.Exists(Path.Combine(bin, "winws2.exe")) ||
+                          new[] { "blobs.lua", "zapret-lib.lua", "zapret-antidpi.lua", "wssize-compensate.lua", "wssize-retry.lua" }
+                              .All(file => File.Exists(Path.Combine(engineRoot, "lua", file))),
+                    Details = !File.Exists(Path.Combine(bin, "winws2.exe"))
+                        ? "Для legacy winws.exe не требуются"
+                        : new[] { "blobs.lua", "zapret-lib.lua", "zapret-antidpi.lua", "wssize-compensate.lua", "wssize-retry.lua" }
+                            .All(file => File.Exists(Path.Combine(engineRoot, "lua", file)))
+                            ? "Lua-ядро и YouTube WS-модули найдены"
+                            : "Отсутствуют обязательные Lua-файлы zapret2 или YouTube WS"
                 },
                 new()
                 {

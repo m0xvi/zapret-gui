@@ -42,17 +42,17 @@ namespace ZapretGui.Core
 
             // 2. Файлы движка
             Step("Проверка файлов движка");
-            var winws = Path.Combine(engineRoot, "bin", "winws.exe");
+            var winws = EngineService.GetWinwsExecutablePath(engineRoot);
             var divert64 = Path.Combine(engineRoot, "bin", "WinDivert64.sys");
             var divertDll = Path.Combine(engineRoot, "bin", "WinDivert.dll");
-            var haveBin = File.Exists(winws) && File.Exists(divert64) && File.Exists(divertDll);
+            var haveBin = EngineService.HasWinwsExecutable(engineRoot) && File.Exists(divert64) && File.Exists(divertDll);
             items.Add(new DiagnosticItem
             {
                 Title = "Файлы движка (bin)",
                 Status = haveBin ? DiagStatus.Ok : DiagStatus.Error,
                 Details = haveBin
-                    ? $"winws.exe, WinDivert64.sys и WinDivert.dll на месте ({engineRoot})"
-                    : "Не найдены winws.exe / WinDivert64.sys / WinDivert.dll",
+                    ? $"{Path.GetFileName(winws)}, WinDivert64.sys и WinDivert.dll на месте ({engineRoot})"
+                    : "Не найдены winws.exe/winws2.exe / WinDivert64.sys / WinDivert.dll",
                 FixHint = haveBin ? "" : "Скачайте движок из официального репозитория одной кнопкой",
                 FixId = haveBin ? "" : "engine",
                 FixLabel = "Скачать движок"
@@ -460,7 +460,7 @@ namespace ZapretGui.Core
         {
             try
             {
-                if (Shell.IsProcessRunning("winws") ||
+                if (Shell.IsZapretProcessRunning() ||
                     WinServices.Query(WinServices.ZapretService) == ServiceState.Running)
                     return (false, "Сначала остановите обход — драйвер сейчас используется");
 
@@ -492,7 +492,7 @@ namespace ZapretGui.Core
         {
             try
             {
-                if (Shell.IsProcessRunning("winws") ||
+                if (Shell.IsZapretProcessRunning() ||
                     WinServices.Query(WinServices.ZapretService) == ServiceState.Running)
                     return (false, "Сначала остановите обход — файлы движка сейчас заняты");
 
@@ -510,7 +510,7 @@ namespace ZapretGui.Core
                 CopyDirectory(current, target);
 
                 if (!EngineService.IsEngineReady(target))
-                    return (false, "Копирование завершилось, но winws.exe в новой папке не найден");
+                    return (false, "Копирование завершилось, но winws.exe/winws2.exe в новой папке не найден");
 
                 settings.EnginePath = target;
                 SettingsStore.Save(settings);
@@ -576,7 +576,7 @@ namespace ZapretGui.Core
         {
             var result = new List<string>();
             var output = Shell.Run("powershell",
-                new[] { "-NoProfile", "-Command", "(Get-Process winws -ErrorAction SilentlyContinue).Path" },
+                new[] { "-NoProfile", "-Command", "(Get-Process winws,winws2 -ErrorAction SilentlyContinue).Path" },
                 20000).All;
 
             foreach (var line in output.Split('\n'))

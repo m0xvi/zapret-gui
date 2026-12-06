@@ -97,6 +97,6 @@ namespace ZapretGui.ViewModels
         /// <summary>Место, где лежат .bat файлы стратегий.</summary>
         public string Folder => _settings.EnginePath;
 
-        public bool HasEngine => File.Exists(Path.Combine(_settings.EnginePath, "bin", "winws.exe"));
+        public bool HasEngine => EngineService.HasWinwsExecutable(_settings.EnginePath);
     }
 }

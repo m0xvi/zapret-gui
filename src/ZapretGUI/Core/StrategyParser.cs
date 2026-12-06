@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace ZapretGui.Core
 {
@@ -176,6 +177,7 @@ namespace ZapretGui.Core
                 var lines = File.ReadAllLines(batPath, DetectEncoding(batPath));
                 var command = ExtractCommand(lines);
                 if (string.IsNullOrWhiteSpace(command)) return null;
+                command = ExpandZapret2Macros(command, engineRoot);
 
                 var tokens = Tokenize(command);
                 var bin = Path.Combine(engineRoot, "bin") + Path.DirectorySeparatorChar;
@@ -188,6 +190,7 @@ namespace ZapretGui.Core
                         .Replace("%~dp0", engineRoot + Path.DirectorySeparatorChar)
                         .Replace("%BIN%", bin)
                         .Replace("%LISTS%", lists)
+                        .Replace("%LUA%", Path.Combine(engineRoot, "lua") + Path.DirectorySeparatorChar)
                         .Replace("%GameFilterTCP%", GameFilterTcpToken)
                         .Replace("%GameFilterUDP%", GameFilterUdpToken);
 
@@ -233,13 +236,13 @@ namespace ZapretGui.Core
             return new UTF8Encoding(false);
         }
 
-        /// <summary>Склеивает строку с winws.exe и её продолжения (символ ^ в конце строки).</summary>
+        /// <summary>Склеивает команду winws.exe/winws2.exe из .bat, включая пустые строки между блоками.</summary>
         private static string? ExtractCommand(string[] lines)
         {
             int start = -1;
             for (int i = 0; i < lines.Length; i++)
             {
-                if (lines[i].IndexOf("winws.exe", StringComparison.OrdinalIgnoreCase) >= 0)
+                if (Regex.IsMatch(lines[i], @"winws2?\.exe", RegexOptions.IgnoreCase))
                 {
                     start = i;
                     break;
@@ -251,32 +254,75 @@ namespace ZapretGui.Core
             for (int i = start; i < lines.Length; i++)
             {
                 var line = lines[i].TrimEnd();
+                if (i > start && string.IsNullOrWhiteSpace(line)) continue;
                 bool cont = line.EndsWith("^", StringComparison.Ordinal);
                 if (cont) line = line.Substring(0, line.Length - 1);
                 sb.Append(line).Append(' ');
-                if (!cont && i > start) break;
-                if (!cont && i == start)
+                if (!cont)
                 {
-                    // однострочный запуск — продолжаем, если следующая строка начинается с "--"
-                    if (i + 1 < lines.Length && lines[i + 1].TrimStart().StartsWith("--", StringComparison.Ordinal)) continue;
+                    // Older Flowseal .bat files sometimes omit ^ after the start line,
+                    // while placing the first argument on the next line.
+                    if (i == start && i + 1 < lines.Length &&
+                        lines.Skip(i + 1).FirstOrDefault(next => !string.IsNullOrWhiteSpace(next))?.TrimStart()
+                            .StartsWith("--", StringComparison.Ordinal) == true)
+                        continue;
                     break;
                 }
             }
 
             var cmd = sb.ToString();
-            var idx = cmd.IndexOf("winws.exe", StringComparison.OrdinalIgnoreCase);
-            if (idx < 0) return null;
+            var exe = Regex.Match(cmd, @"winws2?\.exe", RegexOptions.IgnoreCase);
+            if (!exe.Success) return null;
 
-            cmd = cmd.Substring(idx + "winws.exe".Length).TrimStart();
-
-            // В строке запуска путь к winws.exe заключён в кавычки:
-            // start "zapret: %~n0" /min "%BIN%winws.exe" --wf-tcp=...
-            // поэтому закрывающую кавычку и возможные экранирования в начале нужно убрать,
-            // иначе токенизатор посчитает её открывающей и склеит всю команду в один аргумент.
+            cmd = cmd.Substring(exe.Index + exe.Length).TrimStart();
             while (cmd.Length > 0 && (cmd[0] == '"' || cmd[0] == '^'))
                 cmd = cmd.Substring(1).TrimStart();
-
             return cmd;
+        }
+
+        /// <summary>
+        /// Flowseal 2.x uses winws2.exe and expands Youtube WS macros inside service.bat.
+        /// Resolve the same defaults here before launching a strategy directly from the GUI.
+        /// </summary>
+        private static string ExpandZapret2Macros(string command, string engineRoot)
+        {
+            if (!command.Contains("%YoutubeWSOptions%", StringComparison.OrdinalIgnoreCase) &&
+                !command.Contains("%YoutubeWSProfile%", StringComparison.OrdinalIgnoreCase)) return command;
+
+            var servicePath = Path.Combine(engineRoot, "service.bat");
+            var serviceText = File.Exists(servicePath) ? File.ReadAllText(servicePath, DetectEncoding(servicePath)) : "";
+            var modes = new Dictionary<string, (string Actions, string Extra)>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match match in Regex.Matches(serviceText,
+                         @"^\s*call\s+:youtube_ws_mode\s+([a-z0-9-]+)(?:\s+""([^""]*)"")?(?:\s+""([^""]*)"")?\s*$",
+                         RegexOptions.IgnoreCase | RegexOptions.Multiline))
+                modes[match.Groups[1].Value] = (match.Groups[2].Value, match.Groups[3].Value);
+
+            var modeFile = Path.Combine(engineRoot, "utils", "youtube_ws.enabled");
+            var mode = "ws-disorder"; // Upstream 2.0 default when the file does not exist.
+            if (File.Exists(modeFile))
+            {
+                var modeMatch = Regex.Match(File.ReadAllText(modeFile), @"(?im)^\s*mode\s*=\s*([a-z0-9-]+)\s*$");
+                mode = modeMatch.Success ? modeMatch.Groups[1].Value : "disabled";
+            }
+
+            (string Actions, string Extra) selected = modes.TryGetValue(mode, out var found)
+                ? found
+                : (string.Empty, string.Empty);
+            var options = mode.Equals("disabled", StringComparison.OrdinalIgnoreCase)
+                ? ""
+                : "--wf-tcp-empty=1 --ipcache-hostname=1 " +
+                  "--lua-init=@\"..\\lua\\wssize-compensate.lua\" " +
+                  "--lua-init=@\"..\\lua\\wssize-retry.lua\" " + selected.Extra;
+            var profile = mode.Equals("disabled", StringComparison.OrdinalIgnoreCase)
+                ? ""
+                : "--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com " +
+                  "--payload=all --in-range=-s1 --lua-desync=wssize_first_retry " +
+                  "--lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 " +
+                  "--payload=tls_client_hello " + selected.Actions + " --new";
+
+            return command
+                .Replace("%YoutubeWSOptions%", options, StringComparison.OrdinalIgnoreCase)
+                .Replace("%YoutubeWSProfile%", profile, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>Токенизация командной строки cmd.exe (кавычки и экранирование ^).</summary>
@@ -332,8 +378,11 @@ namespace ZapretGui.Core
         private static void Analyse(StrategyInfo info)
         {
             var joined = string.Join(" ", info.Args);
-            info.UsesFakeTls = joined.Contains("dpi-desync-fake-tls", StringComparison.OrdinalIgnoreCase);
-            info.UsesFakeQuic = joined.Contains("dpi-desync-fake-quic", StringComparison.OrdinalIgnoreCase);
+            info.UsesFakeTls = joined.Contains("dpi-desync-fake-tls", StringComparison.OrdinalIgnoreCase)
+                               || joined.Contains("lua-desync=fake", StringComparison.OrdinalIgnoreCase);
+            info.UsesFakeQuic = joined.Contains("dpi-desync-fake-quic", StringComparison.OrdinalIgnoreCase)
+                                || (joined.Contains("filter-l7=quic", StringComparison.OrdinalIgnoreCase)
+                                    && joined.Contains("lua-desync=fake", StringComparison.OrdinalIgnoreCase));
             info.UsesSplit = joined.Contains("multisplit", StringComparison.OrdinalIgnoreCase)
                              || joined.Contains("multidisorder", StringComparison.OrdinalIgnoreCase)
                              || joined.Contains("split-pos", StringComparison.OrdinalIgnoreCase);
@@ -342,6 +391,12 @@ namespace ZapretGui.Core
             var parts = new List<string>();
 
             var desync = ExtractValue(info.Args, "--dpi-desync=");
+            var luaDesync = info.Args.Where(a => a.StartsWith("--lua-desync=", StringComparison.OrdinalIgnoreCase))
+                .Select(a => a.Substring("--lua-desync=".Length)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (luaDesync.Length > 0)
+            {
+                parts.Add("zapret2 Lua: " + string.Join(", ", luaDesync.Take(4)) + (luaDesync.Length > 4 ? "…" : ""));
+            }
             if (!string.IsNullOrEmpty(desync))
             {
                 if (desync.Contains("fake")) parts.Add("подмена пакетов (fake)");

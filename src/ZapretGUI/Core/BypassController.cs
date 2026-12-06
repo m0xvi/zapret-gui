@@ -76,8 +76,8 @@ namespace ZapretGui.Core
             _settings = settings;
             _queryService = queryService ?? WinServices.Query;
             _ensureTcpTimestamps = ensureTcpTimestamps ?? WinServices.EnsureTcpTimestamps;
-            _isProcessRunning = isProcessRunning ?? (() => Shell.IsProcessRunning("winws"));
-            _killProcess = killProcess ?? (() => Shell.KillProcess("winws"));
+            _isProcessRunning = isProcessRunning ?? Shell.IsZapretProcessRunning;
+            _killProcess = killProcess ?? Shell.KillZapretProcesses;
             _startHiddenProcess = startHiddenProcess ?? ((path, args, workDir) =>
                 Shell.StartWithCapture(path, args,
                     static (line, isError) =>
@@ -96,7 +96,7 @@ namespace ZapretGui.Core
         public string BinDir => Path.Combine(EngineRoot, "bin");
         public string ListsDir => Path.Combine(EngineRoot, "lists");
         public string UtilsDir => Path.Combine(EngineRoot, "utils");
-        public string WinwsPath => Path.Combine(BinDir, "winws.exe");
+        public string WinwsPath => EngineService.GetWinwsExecutablePath(EngineRoot);
 
         // ---------------------------------------------------------------- статус
 
@@ -144,7 +144,12 @@ namespace ZapretGui.Core
 
         private static List<Process> SafeGetProcesses(string name)
         {
-            try { return Process.GetProcessesByName(name).ToList(); }
+            try
+            {
+                if (string.Equals(name, "winws", StringComparison.OrdinalIgnoreCase))
+                    return Process.GetProcessesByName("winws").Concat(Process.GetProcessesByName("winws2")).ToList();
+                return Process.GetProcessesByName(name).ToList();
+            }
             catch { return new List<Process>(); }
         }
 
@@ -214,7 +219,7 @@ namespace ZapretGui.Core
             CancellationToken ct = default, bool testMode = false)
         {
             if (!File.Exists(WinwsPath))
-                return OperationResult.Fail("Не найден bin\\winws.exe. Скачайте движок на странице «Обновления».");
+                return OperationResult.Fail("Не найден исполняемый файл движка (bin\\winws.exe или bin\\winws2.exe). Скачайте или обновите движок на странице «Обновления».");
 
             var serviceState = _queryService(WinServices.ZapretService);
             if (serviceState == ServiceState.Running)
@@ -327,7 +332,7 @@ namespace ZapretGui.Core
                 return new StrategyTestResult
                 {
                     Strategy = strategy,
-                    ErrorMessage = "Не найден bin\\winws.exe"
+                    ErrorMessage = "Не найден bin\\winws.exe или bin\\winws2.exe"
                 };
             }
 
@@ -959,7 +964,7 @@ namespace ZapretGui.Core
             CancellationToken ct = default)
         {
             if (!File.Exists(WinwsPath))
-                return OperationResult.Fail("Не найден bin\\winws.exe. Скачайте движок на странице «Обновления».");
+                return OperationResult.Fail("Не найден исполняемый файл движка (bin\\winws.exe или bin\\winws2.exe). Скачайте или обновите движок на странице «Обновления».");
 
             if (_isProcessRunning() && _queryService(WinServices.ZapretService) != ServiceState.Running)
             {

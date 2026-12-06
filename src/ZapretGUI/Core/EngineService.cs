@@ -223,7 +223,7 @@ namespace ZapretGui.Core
                     if (match.Success && !string.IsNullOrWhiteSpace(match.Groups[1].Value)) return match.Groups[1].Value.Trim();
                 }
 
-                var winws = Path.Combine(engineRoot, "bin", "winws.exe");
+                var winws = GetWinwsExecutablePath(engineRoot);
                 if (!File.Exists(winws)) winws = Path.Combine(engineRoot, "winws.exe");
                 if (File.Exists(winws))
                 {
@@ -252,8 +252,23 @@ namespace ZapretGui.Core
             catch (Exception ex) { AppLog.Warn("Не удалось сохранить версию движка: " + ex.Message); }
         }
 
+        /// <summary>Исполняемый файл движка: zapret 1.x использует winws.exe, 2.x — winws2.exe.</summary>
+        public static string GetWinwsExecutablePath(string engineRoot)
+        {
+            var bin = Path.Combine(engineRoot ?? "", "bin");
+            var zapret2 = Path.Combine(bin, "winws2.exe");
+            if (File.Exists(zapret2)) return zapret2;
+            var legacy = Path.Combine(bin, "winws.exe");
+            if (File.Exists(legacy)) return legacy;
+            return zapret2;
+        }
+
+        public static bool HasWinwsExecutable(string engineRoot)
+            => File.Exists(Path.Combine(engineRoot ?? "", "bin", "winws2.exe"))
+               || File.Exists(Path.Combine(engineRoot ?? "", "bin", "winws.exe"));
+
         public static bool IsEngineReady(string engineRoot)
-            => File.Exists(Path.Combine(engineRoot, "bin", "winws.exe"))
+            => HasWinwsExecutable(engineRoot)
                && File.Exists(Path.Combine(engineRoot, "bin", "WinDivert64.sys"));
 
         // ---------------------------------------------------------------- релизы
@@ -849,19 +864,19 @@ namespace ZapretGui.Core
         {
             try
             {
-                if (File.Exists(Path.Combine(extractedDirectory, "bin", "winws.exe")))
+                if (HasWinwsExecutable(extractedDirectory))
                     return extractedDirectory;
 
                 var dirs = Directory.GetDirectories(extractedDirectory)
                     .Where(d => !Path.GetFileName(d).StartsWith("__MACOSX", StringComparison.OrdinalIgnoreCase))
                     .ToArray();
 
-                if (dirs.Length == 1 && (File.Exists(Path.Combine(dirs[0], "bin", "winws.exe")) || Directory.Exists(Path.Combine(dirs[0], "bin"))))
+                if (dirs.Length == 1 && (HasWinwsExecutable(dirs[0]) || Directory.Exists(Path.Combine(dirs[0], "bin"))))
                     return dirs[0];
 
                 foreach (var dir in dirs)
                 {
-                    if (File.Exists(Path.Combine(dir, "bin", "winws.exe")))
+                    if (HasWinwsExecutable(dir))
                         return dir;
                 }
             }
@@ -877,11 +892,11 @@ namespace ZapretGui.Core
         {
             try
             {
-                if (Shell.IsProcessRunning("winws"))
+                if (Shell.IsZapretProcessRunning())
                 {
-                    AppLog.Info("Завершаю winws.exe перед обновлением файлов движка…");
-                    Shell.KillProcess("winws");
-                    await Shell.WaitForAsync(() => !Shell.IsProcessRunning("winws"), 8000).ConfigureAwait(false);
+                    AppLog.Info("Завершаю процесс движка перед обновлением файлов…");
+                    Shell.KillZapretProcesses();
+                    await Shell.WaitForAsync(() => !Shell.IsZapretProcessRunning(), 8000).ConfigureAwait(false);
                 }
 
                 await WinServices.StopForEngineUpdateAsync().ConfigureAwait(false);
@@ -931,6 +946,7 @@ namespace ZapretGui.Core
             var preserved = new[]
             {
                 "utils\\game_filter.enabled",
+                "utils\\youtube_ws.enabled",
                 "utils\\check_updates.enabled",
                 "lists\\ipset-all.txt",
                 "lists\\ipset-all.txt.backup"

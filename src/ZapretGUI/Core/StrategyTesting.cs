@@ -35,7 +35,7 @@ namespace ZapretGui.Core
         {
             get
             {
-                if (!Started) return ErrorMessage.Length > 0 ? ErrorMessage : "winws.exe не запустился";
+                if (!Started) return ErrorMessage.Length > 0 ? ErrorMessage : "Движок не запустился";
                 var failures = Checks.Where(check => !check.Ok)
                     .Select(check => string.IsNullOrWhiteSpace(check.Details)
                         ? check.Title + ": нет соединения"
@@ -53,7 +53,7 @@ namespace ZapretGui.Core
         {
             get
             {
-                if (!Started) return ErrorMessage.Length > 0 ? ErrorMessage : "winws.exe не запустился";
+                if (!Started) return ErrorMessage.Length > 0 ? ErrorMessage : "Движок не запустился";
                 var details = string.Join(" · ", Checks.Select(c =>
                     $"{c.Title}: {(c.Ok ? "OK" : "нет")}"));
                 return $"{PassedCount}/{Checks.Count} проверок · {ElapsedText}" +

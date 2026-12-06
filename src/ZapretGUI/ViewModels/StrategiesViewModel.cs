@@ -1253,9 +1253,9 @@ namespace ZapretGui.ViewModels
                 Message = "Для переключения стратегии нужны права администратора. Нажмите «Перезапустить от администратора» на странице Обзор.";
                 return;
             }
-            if (!System.IO.File.Exists(System.IO.Path.Combine(Store.Folder, "bin", "winws.exe")))
+            if (!EngineService.HasWinwsExecutable(Store.Folder))
             {
-                Message = "Не найден bin\\winws.exe. Скачайте движок на странице «Обновления».";
+                Message = "Не найден файл winws.exe или winws2.exe. Скачайте движок на странице «Обновления».";
                 return;
             }
 
