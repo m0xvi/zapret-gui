@@ -1002,8 +1002,17 @@ namespace ZapretGui.Core
             var running = await Shell.WaitForAsync(
                 () => _queryService(WinServices.ZapretService) == ServiceState.Running, 15000).ConfigureAwait(false);
 
-            if (!start.Ok || !running)
-                return OperationResult.Fail("Служба создана, но не запустилась: " + start.All);
+            // sc.exe may return a non-zero result if the service auto-started immediately
+            // after creation and was already RUNNING by the time `sc start` executed.
+            // The observed SCM state is authoritative; don't report a false start failure.
+            if (!running)
+            {
+                var finalState = _queryService(WinServices.ZapretService);
+                return OperationResult.Fail(
+                    "Служба создана, но не перешла в состояние RUNNING (состояние: " + finalState + "): " + start.All);
+            }
+            if (!start.Ok)
+                AppLog.SvcWarn("sc start вернул ошибку, но служба zapret уже работает; считаю запуск успешным: " + start.All);
 
             _settings.SelectedStrategy = strategy.Name;
             _settings.BypassManuallyStopped = false;

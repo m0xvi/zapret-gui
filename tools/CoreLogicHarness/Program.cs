@@ -991,6 +991,9 @@ start ""zapret"" /min ""%BIN%winws.exe"" --wf-tcp=443 ^
         {
             Assert(WinServices.ParseServiceState("SERVICE_NAME: zapret\n        STATE              : 4  RUNNING", 0) == ServiceState.Running,
                 "английское состояние RUNNING не разобрано");
+            Assert(WinServices.ParseServiceState(
+                    "SERVICE_NAME: zapret\n        TYPE               : 10  WIN32_OWN_PROCESS\n        STATE              : 4  RUNNING\n                                (STOPPABLE, NOT_PAUSABLE, ACCEPTS_SHUTDOWN)\n        PID                : 7308", 0) == ServiceState.Running,
+                "состояние RUNNING с PID (sc queryex) не подтверждает успешный запуск службы");
             Assert(WinServices.ParseServiceState("ИМЯ_СЛУЖБЫ: zapret\n        СОСТОЯНИЕ          : 1  ОСТАНОВЛЕНА", 0) == ServiceState.Stopped,
                 "локализованное состояние не разобрано");
             Assert(WinServices.ParseServiceState("[SC] OpenService FAILED 1060", 1060) == ServiceState.NotInstalled,
