@@ -539,8 +539,12 @@
                                   IsChecked="{Binding StopBypassOnExit, Mode=TwoWay}" ToolTip="Останавливать обход при выходе из приложения" />
                         <CheckBox Style="{StaticResource SwitchCheckBox}" Content="Спрашивать подтверждение при остановке" Margin="0,10,0,0"
                                   IsChecked="{Binding ConfirmOnStop, Mode=TwoWay}" ToolTip="Показывать подтверждение при остановке круглой кнопкой" />
-                        <CheckBox Style="{StaticResource SwitchCheckBox}" Content="Показывать консоль winws.exe" Margin="0,10,0,0"
-                                  IsChecked="{Binding ShowWinwsConsole, Mode=TwoWay}" ToolTip="Чёрное окно консоли winws.exe" />
+                        <CheckBox Style="{StaticResource SwitchCheckBox}" Content="YouTube WS (загрузка видео YouTube)" Margin="0,10,0,0"
+                                  IsChecked="{Binding YoutubeWsEnabled, Mode=TwoWay}"
+                                  ToolTip="Профиль YouTube WS из zapret2 повышает стабильность загрузки видео, но может снизить скорость." />
+                        <TextBlock Style="{StaticResource DimText}" Margin="0,6,0,0" Text="Включён по умолчанию, как в Flowseal 2.0. Изменение применяется при следующем запуске обхода." TextWrapping="Wrap" />
+                        <CheckBox Style="{StaticResource SwitchCheckBox}" Content="Показывать консоль winws.exe / winws2.exe" Margin="0,10,0,0"
+                                  IsChecked="{Binding ShowWinwsConsole, Mode=TwoWay}" ToolTip="Чёрное окно консоли движка" />
                         <TextBlock Style="{StaticResource DimText}" Margin="0,6,0,0" Text="По умолчанию консоль скрыта — обход работает в фоне, вывод пишется в «Журнал»." TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>

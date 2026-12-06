@@ -456,10 +456,10 @@ namespace ZapretGui.Core
             }
             else report.Add("Служба zapret не была установлена");
 
-            if (Shell.IsProcessRunning("winws"))
+            if (Shell.IsZapretProcessRunning())
             {
-                Shell.KillProcess("winws");
-                report.Add("Процесс winws.exe остановлен");
+                Shell.KillZapretProcesses();
+                report.Add("Процесс движка остановлен");
             }
 
             foreach (var divert in new[] { WinDivertService, WinDivert14Service })

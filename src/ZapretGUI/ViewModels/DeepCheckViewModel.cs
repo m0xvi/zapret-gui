@@ -1149,7 +1149,8 @@ namespace ZapretGui.ViewModels
                 {
                     var safeFileName = string.Join("_", customName.Split(Path.GetInvalidFileNameChars())) + ".bat";
                     var batPath = Path.Combine(Settings.EnginePath, safeFileName);
-                    var batContent = $"@echo off\r\nstart \"zapret: %~n0\" /min \"%BIN%winws.exe\" {string.Join(" ", args)}\r\n";
+                    var executable = Path.GetFileName(EngineService.GetWinwsExecutablePath(Settings.EnginePath));
+                    var batContent = $"@echo off\r\nstart \"zapret: %~n0\" /min \"%BIN%{executable}\" {string.Join(" ", args)}\r\n";
                     File.WriteAllText(batPath, batContent);
                 }
                 catch (Exception ex)

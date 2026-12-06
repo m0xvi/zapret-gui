@@ -100,7 +100,7 @@ namespace ZapretGui.Core
             var result = new List<(int Pid, string Path)>();
             try
             {
-                foreach (var process in Process.GetProcessesByName("winws"))
+                foreach (var process in Process.GetProcessesByName("winws").Concat(Process.GetProcessesByName("winws2")))
                 {
                     try
                     {

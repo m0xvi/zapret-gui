@@ -22,6 +22,7 @@ namespace ZapretGui.CoreLogicHarness
                 ("Версии сравниваются численно", VersionsCompareNumerically),
                 ("Признаки стратегии нормализуются", StrategyFeaturesAreNormalized),
                 ("StrategyParser сохраняет контракт .bat и плейсхолдеры", StrategyParserKeepsBatContract),
+                ("StrategyParser разбирает zapret2 Lua и профиль YouTube WS", StrategyParserSupportsZapret2),
                 ("Аргументы обхода корректно раскрывают game filter", BypassArgumentsKeepGameFilter),
                 ("Контекст провайдера не подменяется endpoint-ом", ProviderContextAndCandidateAreSafe),
                 ("Генератор ограничивает варианты и не меняет основу", CandidateGeneratorIsBounded),
@@ -191,6 +192,42 @@ start ""zapret"" /min ""%BIN%winws.exe"" --wf-tcp=443 ^
                 Assert(strategy.Args.Any(arg => arg.Contains("{GameFilterUDP}", StringComparison.Ordinal)),
                     "плейсхолдер game filter потерян");
                 Assert(strategy.UsesFakeTls && strategy.UsesGameFilter, "признаки стратегии не определены");
+            }
+            finally
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            }
+        }
+
+        private static void StrategyParserSupportsZapret2()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "ZapretGUI-zapret2-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(root, "utils"));
+                File.WriteAllText(Path.Combine(root, "service.bat"),
+                    "call :youtube_ws_mode disabled\r\n" +
+                    "call :youtube_ws_mode ws-fake \"--lua-desync=fake:blob=gz --lua-desync=multidisorder:pos=1,midsld\" \"--blob=gz:0x00000000\"\r\n" +
+                    "call :youtube_ws_mode ws-disorder \"--lua-desync=multidisorder:pos=1,midsld-1\"\r\n");
+                File.WriteAllText(Path.Combine(root, "general (EXP).bat"),
+                    "@echo off\r\nstart \"zapret\" /min \"%BIN%winws2.exe\" --wf-tcp-out=443 %YoutubeWSOptions% ^\r\n" +
+                    "\r\n--lua-init=@\"%LUA%zapret-lib.lua\" ^\r\n%YoutubeWSProfile% ^\r\n--new\r\n");
+
+                var strategy = StrategyParser.Parse(Path.Combine(root, "general (EXP).bat"), root);
+                Assert(strategy != null, "команда winws2.exe не разобрана");
+                Assert(strategy!.Args.Any(a => a.Contains("wssize-compensate.lua", StringComparison.Ordinal)),
+                    "инициализация YouTube WS отсутствует");
+                Assert(strategy.Args.Any(a => a.Contains(Path.Combine(root, "lua", "zapret-lib.lua"), StringComparison.Ordinal)),
+                    "%LUA% не раскрыта");
+                Assert(strategy.Args.Any(a => a == "--name=GooglevideoWS"), "профиль GooglevideoWS не добавлен по умолчанию");
+                Assert(strategy.Args.Any(a => a.Contains("multidisorder:pos=1,midsld-1", StringComparison.Ordinal)),
+                    "действие выбранного режима YouTube WS не добавлено");
+                Assert(strategy.Args.Any(a => a == "--new"), "разделитель блоков потерян");
+
+                File.WriteAllText(Path.Combine(root, "utils", "youtube_ws.enabled"), "mode=disabled\r\n");
+                strategy = StrategyParser.Parse(Path.Combine(root, "general (EXP).bat"), root);
+                Assert(strategy != null && !strategy.Args.Any(a => a == "--name=GooglevideoWS"),
+                    "отключённый YouTube WS всё ещё добавляет профиль");
             }
             finally
             {
@@ -929,12 +966,16 @@ start ""zapret"" /min ""%BIN%winws.exe"" --wf-tcp=443 ^
             {
                 Directory.CreateDirectory(Path.Combine(root, "bin"));
                 Directory.CreateDirectory(Path.Combine(root, "lists"));
-                File.WriteAllText(Path.Combine(root, "bin", "winws.exe"), "test");
+                File.WriteAllText(Path.Combine(root, "bin", "winws2.exe"), "test");
                 File.WriteAllText(Path.Combine(root, "bin", "WinDivert64.sys"), "test");
+                Directory.CreateDirectory(Path.Combine(root, "lua"));
+                foreach (var lua in new[] { "blobs.lua", "zapret-lib.lua", "zapret-antidpi.lua", "wssize-compensate.lua", "wssize-retry.lua" })
+                    File.WriteAllText(Path.Combine(root, "lua", lua), "-- test");
                 File.WriteAllText(Path.Combine(root, "bin", "WinDivert.dll"), "test");
                 File.WriteAllText(Path.Combine(root, "lists", "general.txt"), "test");
                 var report = EngineConsistencyChecker.Check(root);
                 Assert(report.Checks.Any(check => check.Name == "WinDivert.dll" && check.IsOk), "DLL не проверяется");
+                Assert(report.Checks.Any(check => check.Name == "Lua-файлы zapret2" && check.IsOk), "Lua-комплект zapret2 не проверяется");
                 Assert(report.Checks.Any(check => check.Name == "Списки движка" && check.IsOk), "списки не проверяются");
                 Assert(report.Checks.Any(check => check.Name == "Версии движка и WinDivert" && !check.IsOk), "отсутствие проверки версий не отмечено");
                 Assert(report.Checks.Any(check => check.Name == "Стратегии" && !check.IsOk), "отсутствие стратегий не отмечено");
@@ -1080,9 +1121,11 @@ start ""zapret"" /min ""%BIN%winws.exe"" --wf-tcp=443 ^
             {
                 Directory.CreateDirectory(Path.Combine(root, "bin"));
                 Assert(!EngineService.IsEngineReady(root), "пустая папка признана готовым движком");
-                File.WriteAllText(Path.Combine(root, "bin", "winws.exe"), "test");
+                File.WriteAllText(Path.Combine(root, "bin", "winws2.exe"), "test");
                 File.WriteAllText(Path.Combine(root, "bin", "WinDivert64.sys"), "test");
-                Assert(EngineService.IsEngineReady(root), "обязательные файлы не распознаны");
+                Assert(EngineService.IsEngineReady(root), "обязательные файлы zapret2 не распознаны");
+                Assert(EngineService.GetWinwsExecutablePath(root).EndsWith("winws2.exe", StringComparison.OrdinalIgnoreCase),
+                    "winws2.exe не выбран как приоритетный движок");
             }
             finally
             {
