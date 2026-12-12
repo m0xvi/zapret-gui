@@ -215,8 +215,14 @@ start ""zapret"" /min ""%BIN%winws.exe"" --wf-tcp=443 ^
 
                 var strategy = StrategyParser.Parse(Path.Combine(root, "general (EXP).bat"), root);
                 Assert(strategy != null, "команда winws2.exe не разобрана");
-                Assert(strategy!.Args.Any(a => a.Contains("wssize-compensate.lua", StringComparison.Ordinal)),
-                    "инициализация YouTube WS отсутствует");
+                Assert(strategy!.Args.Any(a => a.Contains(
+                        "--lua-init=@" + Path.Combine(root, "lua", "wssize-compensate.lua"),
+                        StringComparison.OrdinalIgnoreCase)),
+                    "YouTube WS должен использовать абсолютный путь к wssize-compensate.lua для службы SCM");
+                Assert(strategy.Args.Any(a => a.Contains(
+                        "--lua-init=@" + Path.Combine(root, "lua", "wssize-retry.lua"),
+                        StringComparison.OrdinalIgnoreCase)),
+                    "YouTube WS должен использовать абсолютный путь к wssize-retry.lua для службы SCM");
                 Assert(strategy.Args.Any(a => a.Contains(Path.Combine(root, "lua", "zapret-lib.lua"), StringComparison.Ordinal)),
                     "%LUA% не раскрыта");
                 Assert(strategy.Args.Any(a => a == "--name=GooglevideoWS"), "профиль GooglevideoWS не добавлен по умолчанию");
