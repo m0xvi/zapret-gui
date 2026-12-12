@@ -308,11 +308,18 @@ namespace ZapretGui.Core
             (string Actions, string Extra) selected = modes.TryGetValue(mode, out var found)
                 ? found
                 : (string.Empty, string.Empty);
+            // The Windows service is launched by the Service Control Manager with
+            // System32 as its working directory. Upstream's `..\\lua\\...` paths only
+            // work when service.bat starts winws from bin; use absolute paths here so
+            // the same strategy works both as a service and as a detached process.
+            var luaDir = Path.Combine(engineRoot, "lua");
+            var wssizeCompensate = Path.Combine(luaDir, "wssize-compensate.lua");
+            var wssizeRetry = Path.Combine(luaDir, "wssize-retry.lua");
             var options = mode.Equals("disabled", StringComparison.OrdinalIgnoreCase)
                 ? ""
                 : "--wf-tcp-empty=1 --ipcache-hostname=1 " +
-                  "--lua-init=@\"..\\lua\\wssize-compensate.lua\" " +
-                  "--lua-init=@\"..\\lua\\wssize-retry.lua\" " + selected.Extra;
+                  "--lua-init=@\"" + wssizeCompensate + "\" " +
+                  "--lua-init=@\"" + wssizeRetry + "\" " + selected.Extra;
             var profile = mode.Equals("disabled", StringComparison.OrdinalIgnoreCase)
                 ? ""
                 : "--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com " +
