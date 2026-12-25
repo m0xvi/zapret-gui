@@ -46,6 +46,7 @@
     <Compile Include="..\..\src\ZapretGUI\Core\SteamBypass.cs" />
     <Compile Include="..\..\src\ZapretGUI\Core\StrategyConstruction.cs" />
     <Compile Include="..\..\src\ZapretGUI\Core\NetworkObservationSnapshot.cs" />
+    <Compile Include="..\..\src\ZapretGUI\Core\NetworkDiagnosticTools.cs" />
     <Compile Include="..\..\src\ZapretGUI\Core\StrategyCandidateStore.cs" />
     <Compile Include="..\..\src\ZapretGUI\Core\StrategyEvaluationHistory.cs" />
     <Compile Include="..\..\src\ZapretGUI\Core\StrategyTesting.cs" />

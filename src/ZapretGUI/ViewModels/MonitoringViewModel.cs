@@ -30,6 +30,8 @@ namespace ZapretGui.ViewModels
         private string _progressPercentText = "";
         private MonitorTarget? _selectedTarget;
         private ResourceDiagnosisResult? _diagnosis;
+        private string _traceRouteText = "";
+        private string _traceRouteHost = "";
         private string _newResourceUrl = "";
         private string _newResourceName = "";
         private string _newProcessName = "";
@@ -59,6 +61,8 @@ namespace ZapretGui.ViewModels
 
             CheckAllCommand = new AsyncRelayCommand(() => CheckAllAsync(), () => !IsBusy && Targets.Any(t => t.Enabled));
             DiagnoseCommand = new AsyncRelayCommand(DiagnoseSelectedAsync, () => !IsBusy && SelectedTarget != null);
+            TraceRouteCommand = new AsyncRelayCommand(TraceSelectedRouteAsync, () => !IsBusy && SelectedTarget != null);
+            CopyDiagnosisReportCommand = new RelayCommand(CopyDiagnosisReport, () => Diagnosis != null);
             AddResourceCommand = new RelayCommand(AddResource);
             RemoveResourceCommand = new RelayCommand(RemoveResource, p => p is MonitorTarget target && !target.IsBuiltIn);
             AddToBypassListCommand = new RelayCommand(AddSelectedToBypassList, () => SelectedTarget != null);
@@ -175,7 +179,13 @@ namespace ZapretGui.ViewModels
             {
                 if (Set(ref _selectedTarget, value))
                 {
+                    if (!string.Equals(_traceRouteHost, value?.Host, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _traceRouteHost = "";
+                        TraceRouteText = "";
+                    }
                     (DiagnoseCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
+                    (TraceRouteCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
                     (AddToBypassListCommand as RelayCommand)?.RaiseCanExecuteChanged();
                     (RemoveResourceCommand as RelayCommand)?.RaiseCanExecuteChanged();
                 }
@@ -192,17 +202,29 @@ namespace ZapretGui.ViewModels
                     Raise(nameof(DiagnosisVisible));
                     Raise(nameof(DiagnosisText));
                     Raise(nameof(DiagnosisKey));
+                    (CopyDiagnosisReportCommand as RelayCommand)?.RaiseCanExecuteChanged();
                 }
             }
         }
 
         public bool DiagnosisVisible => Diagnosis != null;
         public string DiagnosisText => Diagnosis == null ? "" :
-            $"{Diagnosis.Target.Name}: {Diagnosis.Level} · уверенность {Diagnosis.Confidence}\n{Diagnosis.Summary}\n" +
-            $"Без обхода: {(Diagnosis.Direct.Ok ? "доступен" : "недоступен")} · " +
-            $"С обходом: {(Diagnosis.WithBypass.Ok ? "доступен" : "недоступен")}\n" +
-            $"DNS без обхода: {Diagnosis.Direct.DnsDetails} · через обход: {Diagnosis.WithBypass.DnsDetails}";
+            $"{Diagnosis.Target.Name}: {Diagnosis.Level} · уверенность {Diagnosis.Confidence}\n" +
+            $"{Diagnosis.Summary}\n" +
+            $"\nБЕЗ ОБХОДА\n  DNS: {Diagnosis.Direct.DnsStageText}\n  TCP: {Diagnosis.Direct.TcpStageText}\n  TLS: {Diagnosis.Direct.TlsStageText}\n  HTTP: {Diagnosis.Direct.HttpStageText}\n" +
+            $"\nС ТЕКУЩЕЙ СТРАТЕГИЕЙ «{Diagnosis.StrategyName}»\n  DNS: {Diagnosis.WithBypass.DnsStageText}\n  TCP: {Diagnosis.WithBypass.TcpStageText}\n  TLS: {Diagnosis.WithBypass.TlsStageText}\n  HTTP: {Diagnosis.WithBypass.HttpStageText}\n" +
+            $"\nАктивные интерфейсы: {Diagnosis.NetworkAdapters}\n" +
+            "Для сравнения VPN запустите эту проверку отдельно с VPN и без него; приложение VPN не переключает.";
         public string DiagnosisKey => Diagnosis?.StatusKey ?? "Info";
+        public string TraceRouteText
+        {
+            get => _traceRouteText;
+            private set
+            {
+                if (Set(ref _traceRouteText, value)) Raise(nameof(TraceRouteVisible));
+            }
+        }
+        public bool TraceRouteVisible => !string.IsNullOrWhiteSpace(TraceRouteText);
 
         public bool IsBusy
         {
@@ -213,6 +235,7 @@ namespace ZapretGui.ViewModels
                 {
                     (CheckAllCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
                     (DiagnoseCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
+                    (TraceRouteCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
                     (StartNetworkSessionCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
                 }
             }
@@ -334,6 +357,8 @@ namespace ZapretGui.ViewModels
 
         public ICommand CheckAllCommand { get; }
         public ICommand DiagnoseCommand { get; }
+        public ICommand TraceRouteCommand { get; }
+        public ICommand CopyDiagnosisReportCommand { get; }
         public ICommand OpenUnifiedCheckCommand { get; }
         public ICommand AddResourceCommand { get; }
         public ICommand RemoveResourceCommand { get; }
@@ -406,17 +431,85 @@ namespace ZapretGui.ViewModels
 
         private async Task DiagnoseSelectedAsync()
         {
-            if (SelectedTarget == null || IsBusy) return;
+            var target = SelectedTarget;
+            if (target == null || IsBusy) return;
             IsBusy = true;
             try
             {
-                Diagnosis = await _main.Bypass.DiagnoseResourceAsync(SelectedTarget);
-                RecordDiagnosis(Diagnosis);
-                SetMessage(Diagnosis.Summary, Diagnosis.StatusKey);
+                var diagnosis = await _main.Bypass.DiagnoseResourceAsync(target);
+                if (string.Equals(_traceRouteHost, target.Host, StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(TraceRouteText))
+                    diagnosis = CopyDiagnosisWithTrace(diagnosis, TraceRouteText);
+                Diagnosis = diagnosis;
+                RecordDiagnosis(diagnosis);
+                SetMessage(diagnosis.Summary, diagnosis.StatusKey);
             }
             finally
             {
                 IsBusy = false;
+            }
+        }
+
+        private async Task TraceSelectedRouteAsync()
+        {
+            var target = SelectedTarget;
+            if (target == null || IsBusy) return;
+            IsBusy = true;
+            _traceRouteHost = target.Host;
+            TraceRouteText = "Выполняю IPv4-трассировку ICMP до " + target.Host + "…";
+            try
+            {
+                var result = await NetworkDiagnosticTools.TraceRouteAsync(target.Host);
+                TraceRouteText = result + Environment.NewLine + Environment.NewLine +
+                    "Важно: tracert использует ICMP и не проверяет TCP/443, TLS или HTTP.";
+                if (Diagnosis is { } currentDiagnosis && currentDiagnosis.Target.Id == target.Id)
+                    Diagnosis = CopyDiagnosisWithTrace(currentDiagnosis, TraceRouteText);
+                SetMessage("Трассировка завершена. Звёздочки на промежуточных узлах часто означают, что узел не отвечает на ICMP.", "Info");
+            }
+            catch (Exception ex)
+            {
+                TraceRouteText = "Не удалось выполнить трассировку: " + ex.Message;
+                SetMessage(TraceRouteText, "Warning");
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        private static ResourceDiagnosisResult CopyDiagnosisWithTrace(ResourceDiagnosisResult source, string trace)
+            => new()
+            {
+                Target = source.Target,
+                Direct = source.Direct,
+                WithBypass = source.WithBypass,
+                Kind = source.Kind,
+                Level = source.Level,
+                Confidence = source.Confidence,
+                Summary = source.Summary,
+                CheckedAt = source.CheckedAt,
+                StrategyName = source.StrategyName,
+                BypassWasRunning = source.BypassWasRunning,
+                BypassMode = source.BypassMode,
+                NetworkAdapters = source.NetworkAdapters,
+                RouteTraceText = trace
+            };
+
+        private void CopyDiagnosisReport()
+        {
+            var diagnosis = Diagnosis;
+            if (diagnosis == null) return;
+            try
+            {
+                if (string.Equals(_traceRouteHost, diagnosis.Target.Host, StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(TraceRouteText))
+                    diagnosis = CopyDiagnosisWithTrace(diagnosis, TraceRouteText);
+                System.Windows.Clipboard.SetText(diagnosis.BuildReport());
+                SetMessage("Структурированный отчёт скопирован в буфер обмена.", "Success");
+            }
+            catch (Exception ex)
+            {
+                SetMessage("Не удалось скопировать отчёт: " + ex.Message, "Warning");
             }
         }
 

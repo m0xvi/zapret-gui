@@ -620,7 +620,7 @@ namespace ZapretGui.Core
 
                 if (strategy == null)
                 {
-                    return new ResourceDiagnosisResult
+                    return WithExecutionContext(new ResourceDiagnosisResult
                     {
                         Target = target,
                         Direct = direct,
@@ -629,7 +629,7 @@ namespace ZapretGui.Core
                         Level = "не определён",
                         Confidence = "низкая",
                         Summary = "Нет стратегии для сравнения. Выберите стратегию на странице «Стратегии»."
-                    };
+                    }, before, "");
                 }
 
                 var start = await StartAsync(strategy,
@@ -649,7 +649,8 @@ namespace ZapretGui.Core
                     withBypass = await ResourceProbe.CheckAsync(target, ct).ConfigureAwait(false);
                 }
 
-                return BuildDiagnosis(target, direct, withBypass);
+                var diagnosis = BuildDiagnosis(target, direct, withBypass);
+                return WithExecutionContext(diagnosis, before, strategy.Name);
             }
             catch (Exception ex)
             {
@@ -660,7 +661,7 @@ namespace ZapretGui.Core
                     Details = ex.Message,
                     Kind = ResourceResultKind.Unknown
                 };
-                return new ResourceDiagnosisResult
+                return WithExecutionContext(new ResourceDiagnosisResult
                 {
                     Target = target,
                     Direct = failed,
@@ -669,7 +670,7 @@ namespace ZapretGui.Core
                     Level = "не определён",
                     Confidence = "низкая",
                     Summary = "Не удалось выполнить сравнение: " + ex.Message
-                };
+                }, before, _settings.SelectedStrategy);
             }
             finally
             {
@@ -812,6 +813,24 @@ namespace ZapretGui.Core
             }
         }
 
+        private static ResourceDiagnosisResult WithExecutionContext(ResourceDiagnosisResult result,
+            BypassStatus before, string strategyName)
+            => new()
+            {
+                Target = result.Target,
+                Direct = result.Direct,
+                WithBypass = result.WithBypass,
+                Kind = result.Kind,
+                Level = result.Level,
+                Confidence = result.Confidence,
+                Summary = result.Summary,
+                CheckedAt = DateTime.Now,
+                StrategyName = strategyName,
+                BypassWasRunning = before.IsRunning,
+                BypassMode = before.State.ToString(),
+                NetworkAdapters = NetworkDiagnosticTools.GetActiveAdapterSummary()
+            };
+
         private static ResourceDiagnosisResult BuildDiagnosis(MonitorTarget target,
             ResourceProbeResult direct, ResourceProbeResult withBypass)
         {
@@ -849,13 +868,32 @@ namespace ZapretGui.Core
                     Confidence = "высокая",
                     Summary = "Без обхода ресурс открывается, а с текущей стратегией — нет. Стратегию нужно заменить."
                 };
+            var directStage = FailureStage(direct);
+            var bypassStage = FailureStage(withBypass);
+            var sameStage = string.Equals(directStage, bypassStage, StringComparison.OrdinalIgnoreCase);
+            var stageSummary = sameStage
+                ? $"Оба прогона остановились на этапе «{directStage}»."
+                : $"Напрямую сбой на этапе «{directStage}», с обходом — «{bypassStage}».";
             return new ResourceDiagnosisResult
             {
                 Target = target, Direct = direct, WithBypass = withBypass,
-                Kind = ResourceDiagnosisKind.ProviderOrServerIssue, Level = "внешняя проблема",
-                Confidence = "средняя",
-                Summary = $"Ресурс не открылся ни напрямую, ни через текущую стратегию. Возможны блокировка провайдера, сбой сервера, проблема DNS или сети. DNS напрямую: {direct.DnsDetails}; через обход: {withBypass.DnsDetails}."
+                Kind = ResourceDiagnosisKind.ProviderOrServerIssue, Level = "обход не помог",
+                Confidence = sameStage ? "средняя" : "низкая",
+                Summary = $"Ресурс не ответил ни напрямую, ни с текущей стратегией. {stageSummary} " +
+                    $"Напрямую: {direct.Details}; с обходом: {withBypass.Details}. Это не доказывает блокировку конкретного провайдера: возможны фильтрация/маршрут, отказ узла или локальная сетевая защита. Сравните отчёт с другим подключением или VPN."
             };
+        }
+
+        private static string FailureStage(ResourceProbeResult probe)
+        {
+            if (!probe.DnsTested && !probe.TcpTested && probe.Kind == ResourceResultKind.Unknown)
+                return "проба не выполнена";
+            if (!probe.DnsTested || !probe.DnsOk) return "DNS";
+            if (!probe.TcpOk) return "TCP";
+            if (probe.TlsTested && !probe.TlsOk) return "TLS";
+            if (probe.HttpTested && probe.HttpStatusCode is >= 500) return "HTTP-сервер";
+            if (!probe.Ok) return "HTTPS-запрос";
+            return "не определён";
         }
 
         public async Task<OperationResult> StopAsync(CancellationToken ct = default)

@@ -4,6 +4,9 @@ using System.ComponentModel;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Net.Security;
+using System.Security.Authentication;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -136,14 +139,40 @@ namespace ZapretGui.Core
         public long Milliseconds { get; init; }
         public int? HttpStatusCode { get; init; }
         public ResourceResultKind Kind { get; init; }
+        public bool DnsTested { get; init; }
         public bool DnsOk { get; init; }
         public long DnsMilliseconds { get; init; }
         public string DnsDetails { get; init; } = "";
+        public string[] ResolvedAddresses { get; init; } = Array.Empty<string>();
         public string Details { get; init; } = "";
 
-        /// <summary>TCP-соединение установилось. Если TCP прошёл, а HTTPS нет — это не «нет интернета»,
-        /// а блокировка на уровне TLS/HTTP (часто браузер в этот момент работает через QUIC).</summary>
+        /// <summary>TCP-контроль — отдельное соединение к хосту/порту.</summary>
+        public bool TcpTested { get; init; }
         public bool TcpOk { get; init; }
+        public long TcpMilliseconds { get; init; }
+        public string TcpRemoteAddress { get; init; } = "";
+
+        /// <summary>Явная TLS-проверка с SNI до HTTP-запроса.</summary>
+        public bool TlsTested { get; init; }
+        public bool TlsOk { get; init; }
+        public long TlsMilliseconds { get; init; }
+        public string TlsDetails { get; init; } = "";
+        public bool HttpTested { get; init; }
+        public string HttpDetails { get; init; } = "";
+
+        public string DnsStageText => !DnsTested ? "не проверен" :
+            DnsOk ? $"ОК · {DnsDetails} · {DnsMilliseconds} мс" : "ошибка · " + DnsDetails;
+
+        public string TcpStageText => !TcpTested ? "не проверен" : TcpOk
+            ? $"подключён · {TcpRemoteAddress} · {TcpMilliseconds} мс"
+            : "не подключён · " + Details;
+
+        public string TlsStageText => !TlsTested
+            ? (Target.Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "не нужен (HTTP)" : "не проверен")
+            : TlsOk ? $"рукопожатие прошло · {TlsDetails} · {TlsMilliseconds} мс" : "не прошло · " + TlsDetails;
+
+        public string HttpStageText => !HttpTested ? "не проверен" :
+            HttpStatusCode is int status ? $"HTTP {status} · {HttpDetails}" : HttpDetails;
 
         public string StatusKey => !Ok ? "Danger" :
             HttpStatusCode is >= 400 ? "Warning" : "Success";
@@ -175,6 +204,45 @@ namespace ZapretGui.Core
         public string Level { get; init; } = "";
         public string Confidence { get; init; } = "";
         public string Summary { get; init; } = "";
+        public DateTime CheckedAt { get; init; } = DateTime.Now;
+        public string StrategyName { get; init; } = "";
+        public bool BypassWasRunning { get; init; }
+        public string BypassMode { get; init; } = "";
+        public string NetworkAdapters { get; init; } = "";
+        public string RouteTraceText { get; init; } = "";
+
+        public string BuildReport()
+        {
+            var text = new StringBuilder();
+            text.AppendLine("Zapret GUI — сетевой отчёт");
+            text.AppendLine("Время: " + CheckedAt.ToString("yyyy-MM-dd HH:mm:ss zzz"));
+            text.AppendLine("Ресурс: " + Target.Name + " · " + Target.Url);
+            text.AppendLine("Вывод: " + Level + " · уверенность " + Confidence);
+            text.AppendLine(Summary);
+            text.AppendLine("Стратегия: " + (string.IsNullOrWhiteSpace(StrategyName) ? "не определена" : StrategyName));
+            text.AppendLine("Обход до проверки: " + (BypassWasRunning ? "включён" : "выключен") +
+                (string.IsNullOrWhiteSpace(BypassMode) ? "" : " (" + BypassMode + ")"));
+            text.AppendLine("Активные интерфейсы: " + (string.IsNullOrWhiteSpace(NetworkAdapters) ? "не определены" : NetworkAdapters));
+            text.AppendLine("Без обхода: " + Direct.StatusText);
+            AppendProbe(text, Direct);
+            text.AppendLine("С текущей стратегией: " + WithBypass.StatusText);
+            if (!ReferenceEquals(Direct, WithBypass)) AppendProbe(text, WithBypass);
+            text.AppendLine("Примечание: тест сравнивает обычный маршрут и текущий обход; VPN автоматически не включается/выключается.");
+            if (!string.IsNullOrWhiteSpace(RouteTraceText))
+            {
+                text.AppendLine("Трассировка IPv4 (ICMP; не проверяет HTTPS):");
+                text.AppendLine(RouteTraceText);
+            }
+            return text.ToString().TrimEnd();
+        }
+
+        private static void AppendProbe(StringBuilder text, ResourceProbeResult probe)
+        {
+            text.AppendLine("  DNS: " + probe.DnsStageText);
+            text.AppendLine("  TCP: " + probe.TcpStageText);
+            text.AppendLine("  TLS: " + probe.TlsStageText);
+            text.AppendLine("  HTTP: " + probe.HttpStageText);
+        }
 
         public string StatusKey => Kind == ResourceDiagnosisKind.Available ? "Success" :
             Kind == ResourceDiagnosisKind.StrategyBreaks ? "Danger" : "Warning";
@@ -185,6 +253,7 @@ namespace ZapretGui.Core
         public bool Ok { get; init; }
         public long Milliseconds { get; init; }
         public int AddressCount { get; init; }
+        public string[] Addresses { get; init; } = Array.Empty<string>();
         public string Details { get; init; } = "";
     }
 
@@ -239,8 +308,9 @@ namespace ZapretGui.Core
                     Ok = addresses.Length > 0,
                     Milliseconds = Elapsed(started),
                     AddressCount = addresses.Length,
+                    Addresses = addresses.Select(address => address.ToString()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
                     Details = addresses.Length > 0
-                        ? $"получено адресов: {addresses.Length}"
+                        ? $"получено адресов: {addresses.Length} ({string.Join(", ", addresses.Take(4).Select(address => address.ToString()))}{(addresses.Length > 4 ? ", …" : "")})"
                         : "DNS не вернул адреса"
                 };
             }
@@ -267,29 +337,41 @@ namespace ZapretGui.Core
         {
             var started = DateTime.UtcNow;
             DnsProbeResult? dns = null;
+            var tcpTested = false;
             var tcpOk = false;
             var tcpMilliseconds = 0L;
+            var tcpAddress = "";
+            var tlsTested = false;
+            var tlsOk = false;
+            var tlsMilliseconds = 0L;
+            var tlsDetails = "";
+            var httpTested = false;
+            var uri = new Uri(target.Url);
             try
             {
-                var host = string.IsNullOrWhiteSpace(target.Host) ? new Uri(target.Url).Host : target.Host;
+                var host = string.IsNullOrWhiteSpace(target.Host) ? uri.Host : target.Host;
                 dns = await CheckDnsAsync(host, ct).ConfigureAwait(false);
                 if (!dns.Ok)
                     return Failure(target, started, ResourceResultKind.DnsError, dns.Details, dns);
 
+                var port = target.Port > 0 ? target.Port : uri.Port;
+                var tcpStarted = DateTime.UtcNow;
                 using var tcp = new TcpClient();
-                var defaultPort = new Uri(target.Url).Scheme == Uri.UriSchemeHttp ? 80 : 443;
+                tcpTested = true;
                 using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 connectCts.CancelAfter(TimeSpan.FromSeconds(5));
                 try
                 {
-                    await tcp.ConnectAsync(host, target.Port <= 0 ? defaultPort : target.Port, connectCts.Token).ConfigureAwait(false);
+                    await tcp.ConnectAsync(host, port, connectCts.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
-                    return Failure(target, started, ResourceResultKind.Timeout, "тайм-аут TCP", dns);
+                    return Failure(target, started, ResourceResultKind.Timeout, "TCP: тайм-аут подключения", dns,
+                        tcpTested: true);
                 }
                 tcpOk = true;
-                tcpMilliseconds = Elapsed(started);
+                tcpMilliseconds = Elapsed(tcpStarted);
+                tcpAddress = (tcp.Client.RemoteEndPoint as System.Net.IPEndPoint)?.Address.ToString() ?? "адрес не определён";
 
                 if (target.IsGame)
                 {
@@ -297,22 +379,65 @@ namespace ZapretGui.Core
                     {
                         Target = target,
                         Ok = true,
+                        TcpTested = true,
                         TcpOk = true,
+                        TcpMilliseconds = tcpMilliseconds,
+                        TcpRemoteAddress = tcpAddress,
                         Milliseconds = tcpMilliseconds,
                         Kind = ResourceResultKind.Available,
+                        DnsTested = true,
                         DnsOk = dns.Ok,
                         DnsMilliseconds = dns.Milliseconds,
                         DnsDetails = dns.Details,
-                        Details = $"TCP {tcpMilliseconds} мс · DNS {dns.Milliseconds} мс"
+                        ResolvedAddresses = dns.Addresses,
+                        Details = $"TCP подключён к {tcpAddress} за {tcpMilliseconds} мс · DNS {dns.Details}"
                     };
                 }
 
-                // HTTPS-запрос с одним повтором: одиночный обрыв TLS часто бывает случайным
-                // (сервер сбросил соединение, DPI отбросил пакет), и без повтора ресурс
-                // помечался недоступным, хотя сайт у пользователя открывался.
+                if (uri.Scheme == Uri.UriSchemeHttps)
+                {
+                    tlsTested = true;
+                    var tlsStarted = DateTime.UtcNow;
+                    try
+                    {
+                        using var tlsCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        tlsCts.CancelAfter(TimeSpan.FromSeconds(8));
+                        using var ssl = new SslStream(tcp.GetStream(), leaveInnerStreamOpen: false);
+                        await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                        {
+                            TargetHost = host,
+                            EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                            CertificateRevocationCheckMode = System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck
+                        }, tlsCts.Token).ConfigureAwait(false);
+                        tlsOk = true;
+                        tlsDetails = ssl.SslProtocol.ToString();
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        tlsDetails = "тайм-аут TLS-рукопожатия";
+                        return Failure(target, started, ResourceResultKind.Timeout, tlsDetails, dns,
+                            tcpTested: true, tcpOk: true, tcpMilliseconds: tcpMilliseconds, tcpAddress: tcpAddress,
+                            tlsTested: true, tlsOk: false, tlsMilliseconds: Elapsed(tlsStarted), tlsDetails: tlsDetails);
+                    }
+                    catch (Exception ex)
+                    {
+                        tlsDetails = Short(ex.Message);
+                        return Failure(target, started, ResourceResultKind.TlsError,
+                            "TCP подключён, TLS-рукопожатие не прошло: " + tlsDetails, dns,
+                            tcpTested: true, tcpOk: true, tcpMilliseconds: tcpMilliseconds, tcpAddress: tcpAddress,
+                            tlsTested: true, tlsOk: false, tlsMilliseconds: Elapsed(tlsStarted), tlsDetails: tlsDetails);
+                    }
+                    tlsMilliseconds = Elapsed(tlsStarted);
+                }
+
                 (bool Ok, int Status, string Error, ResourceResultKind Kind) attempt = default;
                 for (var tryIndex = 0; tryIndex < 2; tryIndex++)
                 {
+                    httpTested = true;
                     attempt = await TryHttpsAsync(target.Url, ct).ConfigureAwait(false);
                     if (attempt.Ok || ct.IsCancellationRequested) break;
                     if (tryIndex == 0) await Task.Delay(400, ct).ConfigureAwait(false);
@@ -324,25 +449,40 @@ namespace ZapretGui.Core
                     {
                         Target = target,
                         Ok = true,
+                        TcpTested = true,
                         TcpOk = true,
+                        TcpMilliseconds = tcpMilliseconds,
+                        TcpRemoteAddress = tcpAddress,
+                        TlsTested = tlsTested,
+                        TlsOk = tlsOk,
+                        TlsMilliseconds = tlsMilliseconds,
+                        TlsDetails = tlsDetails,
+                        HttpTested = true,
+                        HttpDetails = "сервер ответил",
                         Milliseconds = Elapsed(started),
                         HttpStatusCode = attempt.Status,
                         Kind = ResourceResultKind.Available,
+                        DnsTested = true,
                         DnsOk = dns.Ok,
                         DnsMilliseconds = dns.Milliseconds,
                         DnsDetails = dns.Details,
-                        Details = $"HTTP {attempt.Status} · DNS {dns.Milliseconds} мс"
+                        ResolvedAddresses = dns.Addresses,
+                        Details = $"HTTP {attempt.Status} · TCP {tcpAddress} · DNS {dns.Details}"
                     };
                 }
 
-                // TCP прошёл, а HTTPS — нет: это блокировка TLS/HTTP, а не «нет соединения».
+                var httpDetails = string.IsNullOrWhiteSpace(attempt.Error)
+                    ? (attempt.Status > 0 ? "HTTP " + attempt.Status : "сервер не ответил")
+                    : attempt.Error;
                 var reason = attempt.Kind == ResourceResultKind.TlsError
-                    ? "TCP ок, TLS не прошёл"
+                    ? "HTTPS-запрос: ошибка TLS"
                     : attempt.Kind == ResourceResultKind.Timeout
-                        ? "TCP ок, HTTPS не ответил"
-                        : $"TCP ок, HTTPS ошибка ({attempt.Status})";
-                var details = string.IsNullOrWhiteSpace(attempt.Error) ? reason : reason + ": " + attempt.Error;
-                return Failure(target, started, attempt.Kind, details, dns, tcpOk: true);
+                        ? "HTTPS-запрос: тайм-аут"
+                        : $"HTTPS-запрос: ошибка HTTP ({attempt.Status})";
+                return Failure(target, started, attempt.Kind, reason + ": " + httpDetails, dns,
+                    tcpTested: true, tcpOk: true, tcpMilliseconds: tcpMilliseconds, tcpAddress: tcpAddress,
+                    tlsTested: tlsTested, tlsOk: tlsOk, tlsMilliseconds: tlsMilliseconds, tlsDetails: tlsDetails,
+                    httpTested: true, httpDetails: httpDetails);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -350,24 +490,24 @@ namespace ZapretGui.Core
             }
             catch (OperationCanceledException)
             {
-                return Failure(target, started, ResourceResultKind.Timeout, "тайм-аут", dns, tcpOk);
-            }
-            catch (System.Net.Http.HttpRequestException ex)
-            {
-                var text = ex.Message;
-                var kind = text.Contains("SSL", StringComparison.OrdinalIgnoreCase) ||
-                           text.Contains("TLS", StringComparison.OrdinalIgnoreCase)
-                    ? ResourceResultKind.TlsError
-                    : ResourceResultKind.HttpError;
-                return Failure(target, started, kind, Short(text), dns, tcpOk);
+                return Failure(target, started, ResourceResultKind.Timeout, "тайм-аут", dns,
+                    tcpTested: tcpTested, tcpOk: tcpOk, tcpMilliseconds: tcpMilliseconds, tcpAddress: tcpAddress,
+                    tlsTested: tlsTested, tlsOk: tlsOk, tlsMilliseconds: tlsMilliseconds, tlsDetails: tlsDetails,
+                    httpTested: httpTested);
             }
             catch (SocketException ex)
             {
-                return Failure(target, started, ResourceResultKind.TcpError, Short(ex.Message), dns, tcpOk);
+                return Failure(target, started, ResourceResultKind.TcpError, "TCP: " + Short(ex.Message), dns,
+                    tcpTested: true, tcpOk: false, tcpMilliseconds: tcpMilliseconds, tcpAddress: tcpAddress,
+                    tlsTested: tlsTested, tlsOk: tlsOk, tlsMilliseconds: tlsMilliseconds, tlsDetails: tlsDetails,
+                    httpTested: httpTested);
             }
             catch (Exception ex)
             {
-                return Failure(target, started, ResourceResultKind.Unknown, Short(ex.Message), dns, tcpOk);
+                return Failure(target, started, ResourceResultKind.Unknown, Short(ex.Message), dns,
+                    tcpTested: tcpTested, tcpOk: tcpOk, tcpMilliseconds: tcpMilliseconds, tcpAddress: tcpAddress,
+                    tlsTested: tlsTested, tlsOk: tlsOk, tlsMilliseconds: tlsMilliseconds, tlsDetails: tlsDetails,
+                    httpTested: httpTested);
             }
         }
 
@@ -417,17 +557,31 @@ namespace ZapretGui.Core
         }
 
         private static ResourceProbeResult Failure(MonitorTarget target, DateTime started,
-            ResourceResultKind kind, string details, DnsProbeResult? dns = null, bool tcpOk = false)
+            ResourceResultKind kind, string details, DnsProbeResult? dns = null,
+            bool tcpTested = false, bool tcpOk = false, long tcpMilliseconds = 0, string tcpAddress = "",
+            bool tlsTested = false, bool tlsOk = false, long tlsMilliseconds = 0, string tlsDetails = "",
+            bool httpTested = false, string httpDetails = "")
             => new()
             {
                 Target = target,
                 Ok = false,
+                TcpTested = tcpTested,
                 TcpOk = tcpOk,
+                TcpMilliseconds = tcpMilliseconds,
+                TcpRemoteAddress = tcpAddress,
+                TlsTested = tlsTested,
+                TlsOk = tlsOk,
+                TlsMilliseconds = tlsMilliseconds,
+                TlsDetails = tlsDetails,
+                HttpTested = httpTested,
+                HttpDetails = httpDetails,
                 Milliseconds = Elapsed(started),
                 Kind = kind,
+                DnsTested = dns != null,
                 DnsOk = dns?.Ok ?? false,
                 DnsMilliseconds = dns?.Milliseconds ?? 0,
                 DnsDetails = dns?.Details ?? "DNS не проверен",
+                ResolvedAddresses = dns?.Addresses ?? Array.Empty<string>(),
                 Details = details
             };
 
