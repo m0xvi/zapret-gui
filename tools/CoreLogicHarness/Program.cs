@@ -72,6 +72,7 @@ namespace ZapretGui.CoreLogicHarness
                 ("Экспорт сетевой диагностики обезличивает хосты, IP и процессы", NetworkExportRedactsSensitiveFields),
                 ("История сетевой диагностики ограничена окном 24 часа", NetworkHistoryRetentionIsBounded),
                 ("HTTP 403 не выдаётся за загруженную страницу", HttpResponseStatusIsNotMisreported),
+                ("Сетевой отчёт хранит отдельные этапы DNS/TCP/TLS/HTTP", ResourceDiagnosticReportShowsStages),
                 ("События сокетов показывают причину и последнее состояние", SocketTimelineTextIsInformative),
                 ("Детали DNS не дублируются в истории", ProbeDetailsAreDeduplicated),
                 ("Счётчики потока показывают байты и скорость", TrafficTimelineShowsByteRates)
@@ -1705,6 +1706,68 @@ start ""zapret"" /min ""%BIN%winws.exe"" --wf-tcp=443 ^
             Assert(retained.Count == 2, "остались записи вне 24-часового окна");
             Assert(retained[0].Details == "в пределах окна" && retained[1].Details == "небольшое расхождение часов",
                 "сохранены неверные записи или нарушен порядок");
+        }
+
+        private static void ResourceDiagnosticReportShowsStages()
+        {
+            var target = MonitorTarget.CreateBuiltIn("X", "https://x.com/");
+            var direct = new ResourceProbeResult
+            {
+                Target = target,
+                DnsTested = true,
+                DnsOk = true,
+                DnsDetails = "получено адресов: 1",
+                ResolvedAddresses = new[] { "192.0.2.1" },
+                TcpTested = true,
+                TcpOk = false,
+                Details = "TCP: соединение отклонено",
+                Kind = ResourceResultKind.TcpError
+            };
+            var withBypass = new ResourceProbeResult
+            {
+                Target = target,
+                DnsTested = true,
+                DnsOk = true,
+                DnsDetails = "получено адресов: 1",
+                ResolvedAddresses = new[] { "192.0.2.1" },
+                TcpTested = true,
+                TcpOk = true,
+                TcpRemoteAddress = "192.0.2.1",
+                TcpMilliseconds = 30,
+                TlsTested = true,
+                TlsOk = true,
+                TlsDetails = "Tls13",
+                TlsMilliseconds = 45,
+                HttpTested = true,
+                HttpStatusCode = 200,
+                HttpDetails = "сервер ответил",
+                Ok = true,
+                Kind = ResourceResultKind.Available
+            };
+            var diagnosis = new ResourceDiagnosisResult
+            {
+                Target = target,
+                Direct = direct,
+                WithBypass = withBypass,
+                Kind = ResourceDiagnosisKind.BypassHelps,
+                Level = "обход помогает",
+                Confidence = "высокая",
+                Summary = "Прямой TCP не подключился, с обходом ресурс доступен.",
+                StrategyName = "general",
+                BypassWasRunning = true,
+                BypassMode = "RunningStandalone",
+                NetworkAdapters = "Wi-Fi",
+                RouteTraceText = "1 192.168.1.1"
+            };
+            var report = diagnosis.BuildReport();
+            Assert(direct.TcpStageText.Contains("не подключён", StringComparison.Ordinal), "отказ TCP не отражён отдельным этапом");
+            Assert(withBypass.TlsStageText.Contains("рукопожатие прошло", StringComparison.Ordinal), "успешный TLS не отражён отдельным этапом");
+            Assert(report.Contains("DNS:", StringComparison.Ordinal) && report.Contains("TCP:", StringComparison.Ordinal) &&
+                   report.Contains("TLS:", StringComparison.Ordinal) && report.Contains("HTTP:", StringComparison.Ordinal),
+                "копируемый отчёт должен содержать все четыре сетевых этапа");
+            Assert(report.Contains("Wi-Fi", StringComparison.Ordinal) && report.Contains("192.0.2.1", StringComparison.Ordinal) &&
+                   report.Contains("Трассировка IPv4", StringComparison.Ordinal),
+                "отчёт потерял контекст интерфейса, адреса DNS или трассировку");
         }
 
         private static void HttpResponseStatusIsNotMisreported()

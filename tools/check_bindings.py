@@ -50,7 +50,7 @@ ITEM_TYPES = {
     "HomePage": ["ConnectionCheck", "MonitorTarget", "UnifiedSystemScore", "UnifiedVariantScore"],
     "StrategiesPage": ["StrategyInfo", "StrategyCandidate", "StrategyCandidateEvaluation", "SavedStrategyCandidate", "StrategyEvaluationHistoryRecord", "StrategySwitchRecord", "MonitorTarget", "AutoTunerStepResult", "SniTestResult", "SniCandidate", "DnsStrategyMatrixEntry"],
     "ProfilesPage": ["UserProfile", "BackupArchiveInfo"],
-    "DiagnosticsPage": ["DiagnosticItem", "DpiTargetResult", "DpiProbeResult", "MonitorTarget", "ResourceProbeResult", "DeepCheckFinding", "DeepCheckMetric", "DeepCheckRecommendation", "DiscordVoiceServerCheck"],
+    "DiagnosticsPage": ["DiagnosticItem", "DpiTargetResult", "DpiProbeResult", "MonitorTarget", "ResourceProbeResult", "DeepCheckFinding", "DeepCheckMetric", "DeepCheckRecommendation", "DiscordVoiceServerCheck", "NetworkProcessOption", "NetworkObservationRecord"],
     "UserListsPage": ["GameFilterProfile", "DnsProfile", "DnsHijackEntry", "DnsHijackReport", "UserListOption"],
     "DpiPage": ["DpiTargetResult", "DpiProbeResult"],
     "DeepCheckPage": ["DeepCheckFinding", "DeepCheckMetric", "DeepCheckRecommendation", "EngineConsistencyCheck"],

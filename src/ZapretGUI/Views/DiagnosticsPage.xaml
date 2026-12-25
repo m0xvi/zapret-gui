@@ -52,7 +52,7 @@
                         <StackPanel Margin="0,0,12,0">
                             <TextBlock Style="{StaticResource SectionText}" Text="РЕСУРСЫ" />
                             <TextBlock Style="{StaticResource MutedText}"
-                                       Text="Проверяет YouTube, Discord и ваши адреса, показывает причину: блокировка провайдера или сбой сервера." TextWrapping="Wrap" />
+                                       Text="Проверяет DNS → TCP → TLS → HTTP и сравнивает прямое подключение с текущей стратегией. VPN не переключается автоматически; для сравнения сохраните отчёт отдельно с VPN и без него." TextWrapping="Wrap" />
                         </StackPanel>
                         <WrapPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Top">
                             <Button Style="{StaticResource PageActionPrimary}" Content="Проверить сейчас"
@@ -60,7 +60,10 @@
                                     ToolTip="Проверить все включённые ресурсы без остановки обхода" />
                             <Button Style="{StaticResource PageAction}" Content="Определить причину" Margin="8,0,0,0"
                                     Command="{Binding Monitoring.DiagnoseCommand}"
-                                    ToolTip="Сравнить ресурс без обхода и с текущей стратегией" />
+                                    ToolTip="Сравнить DNS, TCP, TLS и HTTP без обхода и с текущей стратегией. Обход временно перезапускается и затем восстанавливается." />
+                            <Button Style="{StaticResource PageActionGhost}" Content="Трассировка" Margin="8,0,0,0"
+                                    Command="{Binding Monitoring.TraceRouteCommand}"
+                                    ToolTip="Показать IPv4-маршрут ICMP до выбранного ресурса. Это не проверка TCP/443 или HTTPS." />
                         </WrapPanel>
                     </Grid>
                 </Border>
@@ -91,7 +94,26 @@
                 <Border CornerRadius="10" Padding="14,11" Margin="0,8,0,0"
                         Background="{Binding Monitoring.DiagnosisKey, Converter={StaticResource SoftSeverityBrush}}"
                         Visibility="{Binding Monitoring.DiagnosisVisible, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Style="{StaticResource BodyText}" Text="{Binding Monitoring.DiagnosisText}" TextWrapping="Wrap" />
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource BodyText}" Text="{Binding Monitoring.DiagnosisText}"
+                                   TextWrapping="Wrap" />
+                        <Button Style="{StaticResource PageActionGhost}" Content="Скопировать структурированный отчёт"
+                                HorizontalAlignment="Left" Margin="0,10,0,0"
+                                Command="{Binding Monitoring.CopyDiagnosisReportCommand}"
+                                ToolTip="Скопировать время, ресурс, выбранную стратегию, интерфейсы, DNS/TCP/TLS/HTTP и трассировку, если она запускалась." />
+                    </StackPanel>
+                </Border>
+
+                <Border CornerRadius="10" Padding="14,11" Margin="0,8,0,0"
+                        Background="{DynamicResource ElevatedBrush}"
+                        Visibility="{Binding Monitoring.TraceRouteVisible, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SectionText}" Text="ТРАССИРОВКА ICMP · НЕ ПРОВЕРКА HTTPS" />
+                        <ScrollViewer MaxHeight="210" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                            <TextBlock Style="{StaticResource MonoText}" Text="{Binding Monitoring.TraceRouteText}"
+                                       TextWrapping="NoWrap" />
+                        </ScrollViewer>
+                    </StackPanel>
                 </Border>
 
                 <!-- Список ресурсов экспресс-мониторинга -->

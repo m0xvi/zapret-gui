@@ -33,6 +33,7 @@
     <Compile Include="..\..\src\ZapretGUI\Core\EngineService.cs" />
     <Compile Include="..\..\src\ZapretGUI\Core\LegacyZapret.cs" />
     <Compile Include="..\..\src\ZapretGUI\Core\NetworkObservationSnapshot.cs" />
+    <Compile Include="..\..\src\ZapretGUI\Core\NetworkDiagnosticTools.cs" />
     <Compile Include="..\..\src\ZapretGUI\Core\Readiness.cs" />
     <Compile Include="..\..\src\ZapretGUI\Core\RecoveryJournal.cs" />
     <Compile Include="..\..\src\ZapretGUI\Core\ResourceMonitoring.cs" />
